@@ -114,7 +114,11 @@ export class WordPressStack extends Stack {
     });
     const phpImage = image('PhpImage', 'php');
     const webImage = image('WebImage', 'web');
-    const manifests = new Asset(this, 'Manifests', { path: path.join(__dirname, '..', '..', 'k8s') });
+    // k8s/local/ is the k3s lab (gitignored .env and .secrets/); never ship it to the asset bucket or nodes.
+    const manifests = new Asset(this, 'Manifests', {
+      path: path.join(__dirname, '..', '..', 'k8s'),
+      exclude: ['local/**', 'local/.*', '**/.env', '**/.env.*', '**/.secrets', '**/.secrets/**'],
+    });
     const scripts = new Asset(this, 'HostScripts', { path: path.join(__dirname, '..', 'assets') });
 
     // Shared k3s join token (all three servers).
