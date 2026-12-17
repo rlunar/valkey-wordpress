@@ -1,0 +1,5 @@
+.env
+# Downloaded WordPress build and upstream clones are not part of this project.
+/wordpress/
+/upstream/
+plugin/valkey-object-cache/

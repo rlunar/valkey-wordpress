@@ -1,0 +1,20 @@
+# WordPress in zone slot b: scheduled on nodes labelled wpv/slot=b, reads Valkey in that zone.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../node]
+nameSuffix: -b
+labels:
+  - pairs: { wpv/slot: "b" }
+    includeSelectors: true
+    includeTemplates: true
+patches:
+  - target: { kind: Deployment }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/nodeSelector
+        value: { wpv/slot: "b" }
+      - op: replace
+        path: /spec/template/spec/containers/0/env/7   # WP_VALKEY_CLIENT_AZ; keep in step with node/deployment.yaml
+        value:
+          name: WP_VALKEY_CLIENT_AZ
+          valueFrom: { configMapKeyRef: { name: valkey-zones, key: "b" } }

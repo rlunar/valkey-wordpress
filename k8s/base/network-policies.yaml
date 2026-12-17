@@ -1,0 +1,75 @@
+# Deny all ingress in the namespace, then allow only the paths the app needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The web entry point. Who may reach the node port is decided outside the cluster
+# (on AWS: the host security group admits only the internal NLB).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wordpress-web
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: wordpress }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080, protocol: TCP }]
+---
+# Galera: SQL from WordPress; replication, state transfer and the operator's agent between
+# members and from mariadb-operator (and its recovery Jobs, which run in this namespace).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mariadb
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/instance: mariadb }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/component: wordpress-php } }
+      ports: [{ port: 3306, protocol: TCP }]
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/instance: mariadb } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mariadb-operator } }
+---
+# Valkey: clients on 6379; the cluster bus and replication between Valkey nodes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: valkey
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: valkey }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/component: wordpress-php } }
+        - podSelector: { matchLabels: { app.kubernetes.io/component: valkey-admin } }
+      ports: [{ port: 6379, protocol: TCP }]
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: valkey } }
+      ports:
+        - { port: 6379, protocol: TCP }
+        - { port: 16379, protocol: TCP }
+---
+# RustFS: S3 API from WordPress (PHP writes, OpenResty reads), the admin Jobs, and its peers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rustfs
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: rustfs }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/component: wordpress-php } }
+        - podSelector: { matchLabels: { app.kubernetes.io/component: rustfs-admin } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: rustfs } }
+      ports: [{ port: 9000, protocol: TCP }]

@@ -1,0 +1,47 @@
+# MariaDB Galera, one member per node (and so per availability zone), run by mariadb-operator.
+# Every member accepts writes; WordPress uses the operator's primary Service (mariadb-primary),
+# which points at one member, so concurrent writes never hit Galera certification conflicts.
+# The operator recovers the cluster if every member went down at once.
+apiVersion: k8s.mariadb.com/v1alpha1
+kind: MariaDB
+metadata:
+  name: mariadb
+spec:
+  image: docker.io/library/mariadb:11.8
+  replicas: 3
+  rootPasswordSecretKeyRef: { name: mariadb-credentials, key: root-password }
+  username: wordpress
+  passwordSecretKeyRef: { name: mariadb-credentials, key: password }
+  database: wordpress
+  storage:
+    size: 10Gi
+    storageClassName: local-path   # k3s local-path on the node's data volume
+  galera:
+    enabled: true
+    config:
+      reuseStorageVolume: true
+    recovery:
+      enabled: true
+  tls:
+    enabled: true
+    required: true          # SQL clients must use TLS (WordPress sets MYSQLI_CLIENT_SSL)
+    galeraSSTEnabled: true  # state transfers between members are encrypted too
+  affinity:
+    antiAffinityEnabled: true   # one member per node
+  myCnf: |
+    [mariadb]
+    bind-address=*
+    default_storage_engine=InnoDB
+    binlog_format=row
+    innodb_autoinc_lock_mode=2
+    innodb_buffer_pool_size=256M
+    max_allowed_packet=64M
+    max_connections=200
+  resources:
+    requests: { cpu: 100m, memory: 384Mi }
+    limits: { memory: 768Mi }
+  podSecurityContext:
+    seccompProfile: { type: RuntimeDefault }
+  podMetadata:
+    labels:
+      app.kubernetes.io/name: mariadb

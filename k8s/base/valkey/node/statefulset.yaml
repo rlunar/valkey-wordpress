@@ -1,0 +1,75 @@
+# One zone's Valkey nodes: pod ordinal i belongs to shard i (0-2). The slot kustomizations
+# (slot-a, slot-b, slot-c) pin each copy to one zone, so every shard has a node in every zone.
+# Cache only: no persistence. nodes.conf lives in an emptyDir, so a restarted pod comes back
+# with a new node ID and valkey-reconcile re-attaches it as a replica.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valkey
+spec:
+  serviceName: valkey-nodes
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: { app.kubernetes.io/name: valkey }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: valkey }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: valkey
+          image: valkey/valkey:9.2
+          args:
+            - valkey-server
+            - /etc/valkey/valkey.conf
+            - --availability-zone
+            - $(VALKEY_ZONE)
+            - --cluster-announce-ip
+            - $(POD_IP)
+            - --cluster-announce-hostname
+            - $(POD_NAME).valkey-nodes.$(POD_NAMESPACE).svc.cluster.local
+          env:
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: VALKEY_ZONE
+              value: unset   # replaced per slot
+          ports:
+            - { name: valkey, containerPort: 6379 }
+            - { name: bus, containerPort: 16379 }
+          readinessProbe:
+            tcpSocket: { port: 6379 }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: 6379 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 160Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/valkey, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: config
+          secret: { secretName: valkey-config, defaultMode: 0400 }
+        - name: tls
+          secret: { secretName: valkey-tls, defaultMode: 0400 }
+        - name: data
+          emptyDir: {}

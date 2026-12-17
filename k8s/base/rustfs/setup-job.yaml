@@ -1,0 +1,49 @@
+# Creates the bucket, the scoped policies and the two WordPress users (idempotent).
+# The deploy script deletes and re-applies it on every run.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rustfs-setup
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/component: rustfs-admin }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001   # makes the 0400 Secret files group-readable
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: setup
+          image: rustfs/rustfs:1.0.7
+          command: [sh, /scripts/setup.sh]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+            - { name: root, mountPath: /root-creds, readOnly: true }
+            - { name: users, mountPath: /users, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap: { name: rustfs-setup }
+        - name: root
+          secret: { secretName: rustfs-root, defaultMode: 0400 }
+        - name: users
+          secret: { secretName: rustfs-users, defaultMode: 0400 }
+        - name: tmp
+          emptyDir: {}

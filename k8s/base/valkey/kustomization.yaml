@@ -1,0 +1,14 @@
+# Valkey cluster: 3 shards x 3 nodes, one node of every shard in every zone slot (a, b, c).
+# Expects: Secret valkey-config (valkey.conf with cluster and TLS settings), Secret valkey-tls,
+# Secret wordpress-secrets (valkey-password), ConfigMap valkey-zones (keys a, b, c = zone IDs).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service.yaml
+  - slot-a
+  - slot-b
+  - slot-c
+  - reconcile.yaml
+configMapGenerator:
+  - name: valkey-reconcile
+    files: [reconcile.sh]

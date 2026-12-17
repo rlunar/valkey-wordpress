@@ -1,0 +1,78 @@
+# WordPress on OpenResty + PHP-FPM + MariaDB, with Valkey as the object cache.
+#
+# Only OpenResty publishes a port, and only on loopback (127.0.0.1).
+# MariaDB, PHP-FPM and Valkey are reachable on the private compose network only.
+# From another machine, use an SSH tunnel: ssh -L 8080:127.0.0.1:8080 <host>
+
+name: wordpress
+
+services:
+  openresty:
+    image: openresty/openresty:alpine
+    depends_on:
+      php:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./docker/openresty/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./wordpress:/var/www/html:ro
+      - ./plugin/valkey-object-cache:/var/www/html/wp-content/plugins/valkey-object-cache:ro
+    restart: unless-stopped
+
+  php:
+    build:
+      context: ./docker/php
+      args:
+        UID: ${UID:?set UID in .env (id -u)}
+        GID: ${GID:?set GID in .env (id -g)}
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: mariadb
+      WORDPRESS_DB_NAME: ${MARIADB_DATABASE:?set in .env}
+      WORDPRESS_DB_USER: ${MARIADB_USER:?set in .env}
+      WORDPRESS_DB_PASSWORD: ${MARIADB_PASSWORD:?set in .env}
+      WP_REDIS_HOST: valkey
+      WP_REDIS_PORT: "6379"
+      WP_REDIS_PASSWORD: ${VALKEY_PASSWORD:?set in .env}
+    volumes:
+      - ./wordpress:/var/www/html
+      # The Valkey Object Cache plugin under development (read-only in the container).
+      - ./plugin/valkey-object-cache:/var/www/html/wp-content/plugins/valkey-object-cache:ro
+    restart: unless-stopped
+
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?set in .env}
+      MARIADB_DATABASE: ${MARIADB_DATABASE:?set in .env}
+      MARIADB_USER: ${MARIADB_USER:?set in .env}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?set in .env}
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9.2
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set in .env}
+    # The password comes from the environment, so valkey.conf never stores it.
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$VALKEY_PASSWORD\" --maxmemory 256mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  mariadb-data:

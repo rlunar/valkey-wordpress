@@ -1,0 +1,9 @@
+# Build context for docker/aws/Dockerfile (CDK image assets use the lab root).
+# Send only the Dockerfile inputs and the plugin's runtime files.
+*
+!docker/
+!plugin/valkey-object-cache/valkey-object-cache.php
+!plugin/valkey-object-cache/LICENSE
+!plugin/valkey-object-cache/README.md
+!plugin/valkey-object-cache/src/
+!plugin/valkey-object-cache/drop-in/

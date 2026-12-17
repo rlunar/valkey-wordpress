@@ -1,0 +1,6 @@
+keys=1000000	group=100000	lua	273.2 ms	deleted=100000	probe={"pings":59959,"max_ms":273.1,"over_10ms":1,"over_100ms":1}	latency_latest=[command 1795803436 272 272 272 1 ]
+keys=1000000	group=100000	scan	314.3 ms	deleted=100000	probe={"pings":62682,"max_ms":1.2,"over_10ms":0,"over_100ms":0}	latency_latest=[ ]
+keys=1000000	group=100000	generation	0.2 ms	deleted=0	probe={"pings":57049,"max_ms":0.7,"over_10ms":0,"over_100ms":0}	latency_latest=[ ]
+keys=10000000	group=1000000	lua	2903.1 ms	deleted=1000000	probe={"pings":58238,"max_ms":2902.9,"over_10ms":1,"over_100ms":1}	latency_latest=[command 1795803456 2902 2902 2902 1 ]
+keys=10000000	group=1000000	scan	2955.1 ms	deleted=1000000	probe={"pings":81514,"max_ms":9.7,"over_10ms":0,"over_100ms":0}	latency_latest=[ ]
+keys=10000000	group=1000000	generation	1.0 ms	deleted=0	probe={"pings":56547,"max_ms":0.6,"over_10ms":0,"over_100ms":0}	latency_latest=[ ]

@@ -1,0 +1,12 @@
+# Port 8080 on every node (k3s ServiceLB), never 80. externalTrafficPolicy Local: a node only
+# serves through its own WordPress pod, so each zone's NLB target stays in its zone, and the
+# NLB health check takes a node out when its pod is not ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: wordpress
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector: { app.kubernetes.io/name: wordpress }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]

@@ -1,0 +1,4 @@
+spread    mget100 p50=0.546ms p99=0.802ms | mset100 p50=0.610ms p99=1.001ms
+hash-tag  mget100 p50=0.120ms p99=0.188ms | mset100 p50=0.190ms p99=0.278ms
+spread    mget100 p50=0.545ms p99=0.709ms | mset100 p50=0.602ms p99=0.810ms
+hash-tag  mget100 p50=0.107ms p99=0.178ms | mset100 p50=0.174ms p99=0.273ms

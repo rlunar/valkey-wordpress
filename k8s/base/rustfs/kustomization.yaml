@@ -1,0 +1,10 @@
+# RustFS: 3 nodes, one per zone. Expects Secret rustfs-root (access-key, secret-key) and
+# Secret rustfs-users (writer-access-key, writer-secret-key, reader-access-key, reader-secret-key).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rustfs.yaml
+  - setup-job.yaml
+configMapGenerator:
+  - name: rustfs-setup
+    files: [setup.sh]

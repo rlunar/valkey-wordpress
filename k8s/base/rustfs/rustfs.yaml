@@ -1,0 +1,97 @@
+# RustFS (Apache-2.0), S3-compatible object storage for WordPress uploads and static assets.
+# One drive per node on the node's data volume; erasure coding 2 data + 1 parity across the
+# three zones, so reads and writes continue with one zone down. The bucket is private:
+# WordPress writes with a scoped user, OpenResty reads with a read-only user (SigV4).
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs-nodes
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true   # peers must find each other before the cluster is ready
+  selector: { app.kubernetes.io/name: rustfs }
+  ports: [{ name: s3, port: 9000, targetPort: 9000 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs
+spec:
+  selector: { app.kubernetes.io/name: rustfs }
+  ports: [{ name: s3, port: 9000, targetPort: 9000 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rustfs
+spec:
+  serviceName: rustfs-nodes
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: { app.kubernetes.io/name: rustfs }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: rustfs }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      affinity:
+        podAntiAffinity:   # one drive per node
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app.kubernetes.io/name: rustfs } }
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs:1.0.7
+          args: [server]
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - { name: RUSTFS_VOLUMES, value: "http://rustfs-{0...2}.rustfs-nodes.$(POD_NAMESPACE).svc.cluster.local:9000/data" }
+            - { name: RUSTFS_LOCAL_ENDPOINT_HOST, value: "$(POD_NAME).rustfs-nodes.$(POD_NAMESPACE).svc.cluster.local" }
+            - { name: RUSTFS_ADDRESS, value: "0.0.0.0:9000" }   # pod network only; NetworkPolicy limits callers
+            - { name: RUSTFS_CONSOLE_ENABLE, value: "false" }
+            - { name: RUSTFS_ACCESS_KEY_FILE, value: /secrets/access-key }
+            - { name: RUSTFS_SECRET_KEY_FILE, value: /secrets/secret-key }
+          ports: [{ name: s3, containerPort: 9000 }]
+          # With a peer down, /health/ready takes about 1 s (it waits for the offline drive), so a 1 s
+          # timeout would mark every healthy node unready and empty the Service.
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 9000 }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 9000 }
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 768Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: logs, mountPath: /logs }
+            - { name: root, mountPath: /secrets, readOnly: true }
+      volumes:
+        - name: logs
+          emptyDir: {}
+        - name: root
+          secret: { secretName: rustfs-root, defaultMode: 0400 }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources: { requests: { storage: 20Gi } }

@@ -1,0 +1,13 @@
+# k3s on EC2, three servers in three availability zones (nodes labelled wpv/slot=a|b|c and
+# topology.kubernetes.io/zone=<AZ ID>). Image names, WP_HOME, the zone IDs and the static asset
+# version are set at apply time by infra/assets/wpv-apply.sh (overlays/runtime).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wordpress
+resources:
+  - ../../base
+configMapGenerator:
+  - name: valkey-zones   # fixed name: read by the Valkey and WordPress pods of each slot
+    options:
+      disableNameSuffixHash: true
+    literals: [a=, b=, c=]

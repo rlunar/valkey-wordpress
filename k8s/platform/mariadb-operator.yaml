@@ -1,0 +1,57 @@
+# mariadb-operator (MIT): runs MariaDB Galera, including recovery after every node went down.
+# Installed by the k3s Helm controller; versions are pinned. CRDs come from their own chart.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: mariadb-operator-crds
+  namespace: kube-system
+spec:
+  repo: https://mariadb-operator.github.io/mariadb-operator
+  chart: mariadb-operator-crds
+  version: 26.10.2
+  targetNamespace: mariadb-operator
+  createNamespace: true
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: mariadb-operator
+  namespace: kube-system
+spec:
+  repo: https://mariadb-operator.github.io/mariadb-operator
+  chart: mariadb-operator
+  version: 26.10.2
+  targetNamespace: mariadb-operator
+  createNamespace: true
+  # HA for every component, one replica per zone: the operator's failover writes to the MariaDB
+  # resource, which goes through the webhook, so a single webhook replica on a lost node blocks it.
+  valuesContent: |-
+    ha:
+      enabled: true
+      replicas: 3
+    topologySpreadConstraints:
+      - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+          labelSelector: { matchLabels: { app.kubernetes.io/name: mariadb-operator } } }
+    resources:
+      requests: { cpu: 20m, memory: 64Mi }
+      limits: { memory: 256Mi }
+    webhook:
+      ha:
+        enabled: true
+        replicas: 3
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app.kubernetes.io/name: mariadb-operator-webhook } } }
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { memory: 128Mi }
+    certController:
+      ha:
+        enabled: true
+        replicas: 3
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app.kubernetes.io/name: mariadb-operator-cert-controller } } }
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { memory: 128Mi }

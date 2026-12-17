@@ -1,0 +1,68 @@
+# Copies this image version's static assets (core, theme and plugin CSS/JS/images/fonts) into
+# the bucket under static/<version>/, where OpenResty serves them from. Run on every deploy.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: static-sync
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/component: rustfs-admin }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001   # makes the 0400 Secret files group-readable
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: export
+          image: wordpress-valkey/php
+          command: [wpv-static-export, /static]
+          resources:
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts: [{ name: static, mountPath: /static }]
+      containers:
+        - name: sync
+          image: rustfs/rustfs:1.0.7
+          command:
+            - sh
+            - -c
+            - |
+              set -euo pipefail
+              export HOME=/tmp
+              rc alias set w http://rustfs:9000 "$(cat /users/writer-access-key)" "$(cat /users/writer-secret-key)" >/dev/null
+              rc mirror --overwrite /static "w/wordpress/static/$(cat /s3/static-version)"
+          resources:
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: static, mountPath: /static, readOnly: true }
+            - { name: users, mountPath: /users, readOnly: true }
+            - { name: s3, mountPath: /s3, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: static
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: users
+          secret:
+            secretName: rustfs-users
+            defaultMode: 0400
+            items:
+              - { key: writer-access-key, path: writer-access-key }
+              - { key: writer-secret-key, path: writer-secret-key }
+        - name: s3
+          configMap: { name: wordpress-s3 }

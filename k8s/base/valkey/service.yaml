@@ -1,0 +1,13 @@
+# Headless: stable per-pod DNS names (valkey-a-0.valkey-nodes...) for seeds and the reconciler.
+# publishNotReadyAddresses lets the reconciler reach nodes before they join the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey-nodes
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app.kubernetes.io/name: valkey }
+  ports:
+    - { name: valkey, port: 6379, targetPort: 6379 }
+    - { name: bus, port: 16379, targetPort: 16379 }

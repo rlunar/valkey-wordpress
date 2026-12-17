@@ -1,0 +1,20 @@
+# Valkey nodes in zone slot c (nodes labelled wpv/slot=c). VALKEY_ZONE comes from the valkey-zones ConfigMap.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../node]
+nameSuffix: -c
+labels:
+  - pairs: { wpv/slot: "c" }
+    includeSelectors: true
+    includeTemplates: true
+patches:
+  - target: { kind: StatefulSet }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/nodeSelector
+        value: { wpv/slot: "c" }
+      - op: replace
+        path: /spec/template/spec/containers/0/env/3
+        value:
+          name: VALKEY_ZONE
+          valueFrom: { configMapKeyRef: { name: valkey-zones, key: "c" } }

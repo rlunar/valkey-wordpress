@@ -1,0 +1,77 @@
+# AZ read benchmark on the zone-slot-b node. Keys spread over the three shards: with primary reads,
+# one shard primary in three is in zone B; with az_affinity_replicas_and_primary, every read stays in
+# zone B (each shard has a node there). Applied on demand by `infra/deploy.sh az-bench`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: az-read-bench
+  namespace: wordpress
+data:
+  bench.php: |
+    <?php
+    // GET latency from zone B: shard primaries (2 of 3 in other zones) vs same-zone nodes,
+    // through the plugin's own Factory, in cluster mode.
+    define( 'ABSPATH', '/var/www/html/' ); // the plugin's files exit without it (WordPress.org rule)
+    require '/var/www/html/wp-content/plugins/valkey-object-cache/src/autoload.php';
+    $zone = getenv( 'CLIENT_AZ' );
+    $n    = (int) ( getenv( 'ITERATIONS' ) ?: 5000 );
+    $size = (int) ( getenv( 'VALUE_BYTES' ) ?: 2048 );
+    $base = array( 'WP_VALKEY_MODE' => 'cluster', 'WP_VALKEY_SERVERS' => 'valkey-a-0.valkey-nodes:6379,valkey-b-1.valkey-nodes:6379,valkey-c-2.valkey-nodes:6379', 'WP_VALKEY_PASSWORD' => getenv( 'WP_VALKEY_PASSWORD' ), 'WP_VALKEY_TLS' => true, 'WP_VALKEY_TLS_VERIFY' => false, 'WP_VALKEY_PERSISTENT' => false, 'WP_VALKEY_CLIENT_AZ' => $zone );
+    $client = static function ( string $read_from ) use ( $base ) {
+      $s = $base + array( 'WP_VALKEY_READ_FROM' => $read_from );
+      return ( new Valkey\ObjectCache\Connection\Factory( Valkey\ObjectCache\Config::from_environment( fn( $k ) => $s[ $k ] ?? null, 'bench' ), 'az-bench' ) )->create( 'primary' === $read_from );
+    };
+    $writer = $client( 'primary' );
+    $keys   = array();
+    for ( $i = 0; $i < 100; $i++ ) { $keys[] = "bench:az:$i"; $writer->set( "bench:az:$i", str_repeat( 'x', $size ) ); }
+    usleep( 500000 );
+    printf( "client zone %s, %d GETs of %d-byte values per strategy\n", $zone, $n, $size );
+    foreach ( array( 'primary', 'az_affinity_replicas_and_primary' ) as $strategy ) {
+      $c = $client( $strategy );
+      $c->get( $keys[0] ); // connect + discover
+      $t = array();
+      for ( $i = 0; $i < $n; $i++ ) { $s = hrtime( true ); $c->get( $keys[ $i % 100 ] ); $t[] = ( hrtime( true ) - $s ) / 1e3; }
+      sort( $t );
+      $p = fn( $q ) => $t[ (int) floor( ( count( $t ) - 1 ) * $q ) ];
+      printf( "  %-34s p50=%6.0f us  p90=%6.0f us  p99=%6.0f us\n", $strategy, $p( 0.5 ), $p( 0.9 ), $p( 0.99 ) );
+    }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: az-read-bench
+  namespace: wordpress
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: az-read-bench
+        app.kubernetes.io/component: wordpress-php   # same NetworkPolicy access as the PHP pods
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector: { wpv/slot: b }
+      securityContext:
+        runAsUser: 33
+        runAsGroup: 33
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: bench
+          image: wordpress-valkey/php
+          command: [php, /bench/bench.php]
+          env:
+            - name: CLIENT_AZ
+              valueFrom: { configMapKeyRef: { name: valkey-zones, key: b } }
+            - name: WP_VALKEY_PASSWORD
+              valueFrom: { secretKeyRef: { name: wordpress-secrets, key: valkey-password } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: script, mountPath: /bench, readOnly: true }
+      volumes:
+        - name: script
+          configMap: { name: az-read-bench }

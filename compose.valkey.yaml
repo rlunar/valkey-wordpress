@@ -1,0 +1,105 @@
+# Extra Valkey topologies for testing the Valkey object cache plugin.
+# Use with the main file (cluster: 3 shards x (1 primary + 2 replicas), one node per zone per shard):
+#   docker compose -f compose.yaml -f compose.valkey.yaml --profile replicas up -d
+#   docker compose -f compose.yaml -f compose.valkey.yaml --profile cluster up -d
+#
+# Nothing here publishes a port: every node is reachable only on the compose network.
+# Zones are simulated with Valkey's availability-zone setting (Valkey 8.0+), so GLIDE's
+# AZ-affinity read strategies can be exercised with client_az = az-a / az-b / az-c.
+
+x-valkey-node: &valkey-node
+  image: valkey/valkey:9.2
+  environment:
+    VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set in .env}
+  healthcheck:
+    test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+  restart: unless-stopped
+
+services:
+  # ---------- profile: replicas (1 primary + 2 replicas, one per zone) ----------
+  vk-primary:
+    <<: *valkey-node
+    profiles: [replicas]
+    command: ["sh", "-c", "exec valkey-server --availability-zone az-a --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-replica-b:
+    <<: *valkey-node
+    profiles: [replicas]
+    depends_on: { vk-primary: { condition: service_healthy } }
+    command: ["sh", "-c", "exec valkey-server --replicaof vk-primary 6379 --availability-zone az-b --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-replica-c:
+    <<: *valkey-node
+    profiles: [replicas]
+    depends_on: { vk-primary: { condition: service_healthy } }
+    command: ["sh", "-c", "exec valkey-server --replicaof vk-primary 6379 --availability-zone az-c --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+
+  # ---------- profile: cluster (3 primaries + 3 replicas, 16 databases) ----------
+  vk-c1: &cluster-node
+    <<: *valkey-node
+    profiles: [cluster]
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-a --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c2:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-b --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c3:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-c --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c4:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-a --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c5:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-b --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c6:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-c --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c7:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-a --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c8:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-b --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-c9:
+    <<: *cluster-node
+    command: ["sh", "-c", "exec valkey-server --cluster-enabled yes --cluster-databases 16 --availability-zone az-c --requirepass \"$$VALKEY_PASSWORD\" --primaryauth \"$$VALKEY_PASSWORD\" --maxmemory 128mb --maxmemory-policy allkeys-lru --save '' --appendonly no"]
+  vk-cluster-init:
+    image: valkey/valkey:9.2
+    profiles: [cluster]
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set in .env}
+    depends_on:
+      vk-c1: { condition: service_healthy }
+      vk-c2: { condition: service_healthy }
+      vk-c3: { condition: service_healthy }
+      vk-c4: { condition: service_healthy }
+      vk-c5: { condition: service_healthy }
+      vk-c6: { condition: service_healthy }
+      vk-c7: { condition: service_healthy }
+      vk-c8: { condition: service_healthy }
+      vk-c9: { condition: service_healthy }
+    # Idempotent: only creates the cluster when vk-c1 has no slots yet.
+    command:
+      - sh
+      - -c
+      - |
+        export REDISCLI_AUTH="$$VALKEY_PASSWORD"
+        if ! valkey-cli -h vk-c1 cluster info | grep -q 'cluster_state:ok'; then
+          ips=""
+          for n in vk-c1 vk-c2 vk-c3 vk-c4 vk-c5 vk-c6 vk-c7 vk-c8 vk-c9; do ips="$$ips $$(getent hosts $$n | awk '{print $$1}'):6379"; done
+          valkey-cli --cluster create $$ips --cluster-replicas 2 --cluster-yes
+          sleep 3
+        fi
+        # One node per zone in every shard: primary az-a, replicas az-b and az-c.
+        for shard_primary in $$(valkey-cli -h vk-c1 cluster nodes | awk '$$3 ~ /master/ {print $$1}'); do
+          zone=a
+          for node in $$(valkey-cli -h vk-c1 cluster nodes | awk -v p="$$shard_primary" '$$1 == p {print $$2} $$4 == p {print $$2}' | cut -d@ -f1); do
+            valkey-cli -h $${node%:*} config set availability-zone az-$$zone >/dev/null
+            zone=$$(echo $$zone | tr 'ab' 'bc')
+          done
+        done
+        valkey-cli -h vk-c1 cluster nodes | awk '{print $$2, $$3}' | while read addr role; do
+          echo "$$role $$addr zone=$$(valkey-cli -h $${addr%:*} config get availability-zone | tail -1)"
+        done
+    restart: "no"

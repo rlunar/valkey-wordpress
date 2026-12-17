@@ -1,0 +1,55 @@
+# Portable base for three zones: WordPress (OpenResty + PHP-FPM) in every zone, MariaDB Galera
+# (mariadb-operator), a Valkey cluster with one node of every shard in every zone, and RustFS for
+# uploads and static assets. Nodes carry wpv/slot=a|b|c, one slot per zone.
+# Needs mariadb-operator (k8s/platform) and a local-path StorageClass on each node's data volume.
+#
+# Secrets this base expects in the namespace (created by the deploy script, or by hand):
+#   mariadb-credentials  username, password, root-password
+#   wordpress-secrets    salt-seed, valkey-password
+#   wordpress-admin      password
+#   valkey-config        valkey.conf  (password, TLS and cluster settings)
+#   valkey-tls           tls.crt, tls.key
+#   rustfs-root          access-key, secret-key
+#   rustfs-users         writer-access-key, writer-secret-key, reader-access-key, reader-secret-key
+# ConfigMap valkey-zones (keys a, b, c = zone IDs) comes from the overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wordpress
+resources:
+  - namespace.yaml
+  - network-policies.yaml
+  - mariadb.yaml
+  - valkey
+  - rustfs
+  - wordpress
+  - install-job.yaml
+  - static-sync-job.yaml
+configMapGenerator:
+  - name: wordpress-config
+    literals:
+      - WP_HOME=http://localhost:8080
+      - WP_ADMIN_USER=admin
+      - WP_ADMIN_EMAIL=admin@example.com
+      - WP_TITLE=WordPress + Valkey
+      - WP_VALKEY_MODE=cluster
+      - WP_VALKEY_SERVERS=valkey-a-0.valkey-nodes:6379,valkey-b-1.valkey-nodes:6379,valkey-c-2.valkey-nodes:6379
+      - WP_VALKEY_TLS=true
+      - WP_VALKEY_TLS_VERIFY=false
+      - WP_VALKEY_READ_FROM=az_affinity_replicas_and_primary
+      - S3_UPLOADS_BUCKET=wordpress
+      - S3_UPLOADS_ENDPOINT=http://rustfs:9000
+      - S3_UPLOADS_REGION=us-east-1
+  - name: wordpress-s3          # read by OpenResty (wpv_s3.lua) and the static-sync Job
+    literals:
+      - host=rustfs:9000
+      - bucket=wordpress
+      - region=us-east-1
+      - static-version=dev
+images:
+  - name: wordpress-valkey/php
+    newTag: latest
+  - name: wordpress-valkey/web
+    newTag: latest
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: wordpress-valkey

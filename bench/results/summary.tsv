@@ -1,0 +1,6 @@
+roc-standalone	rps=99.9	p50=40.5ms	p95=45.9ms	p99=51.3ms	ok=100.00%	valkey_cmds_per_page=60.4
+roc-persistent	rps=99.9	p50=39.8ms	p95=43.7ms	p99=47.1ms	ok=100.00%	valkey_cmds_per_page=60.4
+voc-standalone	rps=100.0	p50=41.2ms	p95=46.1ms	p99=49.8ms	ok=100.00%	valkey_cmds_per_page=43.2
+roc-cluster	rps=99.9	p50=42.5ms	p95=47.2ms	p99=52.1ms	ok=100.00%	valkey_cmds_per_page=96.9
+voc-cluster	rps=99.8	p50=43.6ms	p95=53.9ms	p99=65.1ms	ok=100.00%	valkey_cmds_per_page=75.5
+voc-standalone	rps=99.9	p50=40.9ms	p95=47.0ms	p99=59.3ms	ok=100.00%	valkey_cmds_per_page=43.4

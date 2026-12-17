@@ -1,0 +1,93 @@
+# WordPress (PHP-FPM + OpenResty) for one zone slot. The slot kustomizations pin a copy to each
+# zone and give it that zone's ID for same-zone Valkey reads. No shared filesystem: code is in
+# the image, config in ConfigMaps and Secrets, uploads and static assets in RustFS.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wordpress
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { app.kubernetes.io/name: wordpress }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wordpress
+        app.kubernetes.io/component: wordpress-php
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: php
+          image: wordpress-valkey/php
+          envFrom:
+            - configMapRef: { name: wordpress-config }
+          env:
+            - { name: WORDPRESS_DB_HOST, value: mariadb-primary }
+            - { name: WORDPRESS_DB_PORT, value: "3306" }
+            - { name: WORDPRESS_DB_NAME, value: wordpress }
+            - name: WORDPRESS_DB_USER
+              valueFrom: { secretKeyRef: { name: mariadb-credentials, key: username } }
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: mariadb-credentials, key: password } }
+            - name: WP_SALT_SEED
+              valueFrom: { secretKeyRef: { name: wordpress-secrets, key: salt-seed } }
+            - name: WP_VALKEY_PASSWORD
+              valueFrom: { secretKeyRef: { name: wordpress-secrets, key: valkey-password } }
+            - name: WP_VALKEY_CLIENT_AZ
+              value: unset   # replaced per slot
+            - name: S3_UPLOADS_KEY
+              valueFrom: { secretKeyRef: { name: rustfs-users, key: writer-access-key } }
+            - name: S3_UPLOADS_SECRET
+              valueFrom: { secretKeyRef: { name: rustfs-users, key: writer-secret-key } }
+          readinessProbe:
+            exec: { command: [php, -r, "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"] }
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: [php, -r, "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"] }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          securityContext:
+            runAsUser: 33
+            runAsGroup: 33
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+        - name: web
+          image: wordpress-valkey/web
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            # Minimum for the nginx master to start workers as nobody (tested).
+            capabilities: { drop: [ALL], add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE] }
+          volumeMounts:
+            - { name: s3, mountPath: /etc/wpv-s3, readOnly: true }
+      volumes:
+        - name: s3   # read-only bucket user and settings for wpv_s3.lua
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: rustfs-users
+                  items:
+                    - { key: reader-access-key, path: reader-access-key }
+                    - { key: reader-secret-key, path: reader-secret-key }
+              - configMap:
+                  name: wordpress-s3

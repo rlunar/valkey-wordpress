@@ -1,0 +1,29 @@
+# Local three-zone test on k8s/local/k3s-lab.sh (zones az-a, az-b, az-c; images imported as :m8).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wordpress
+resources: [../../base]
+configMapGenerator:
+  - name: valkey-zones
+    options: { disableNameSuffixHash: true }
+    literals: [a=az-a, b=az-b, c=az-c]
+  - name: wordpress-s3
+    behavior: merge
+    literals: [static-version=m8]
+images:
+  - { name: wordpress-valkey/php, newTag: m8 }
+  - { name: wordpress-valkey/web, newTag: m8 }
+patches:
+  - target: { kind: Deployment }   # local images, never pulled
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+      - op: add
+        path: /spec/template/spec/containers/1/imagePullPolicy
+        value: Never
+  - target: { kind: Job, name: "wordpress-install|static-sync" }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
