@@ -55,7 +55,7 @@ define( 'AUTOMATIC_UPDATER_DISABLED', true );
 define( 'WP_DEBUG', false );
 
 // Valkey Object Cache reads WP_VALKEY_* from the environment (Kubernetes ConfigMap and Secret):
-// WP_VALKEY_HOST, WP_VALKEY_PORT, WP_VALKEY_PASSWORD, WP_VALKEY_TLS, WP_VALKEY_TLS_VERIFY,
+// WP_VALKEY_HOST, WP_VALKEY_PORT, WP_VALKEY_PASSWORD, WP_VALKEY_TLS, WP_VALKEY_TLS_CA_FILE,
 // WP_VALKEY_READ_FROM, WP_VALKEY_CLIENT_AZ. Nothing to define here.
 
 if ( ! defined( 'ABSPATH' ) ) {

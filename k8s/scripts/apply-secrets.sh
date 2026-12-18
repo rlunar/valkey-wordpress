@@ -3,8 +3,10 @@
 #   db-username db-password db-root-password valkey-password salt-seed admin-password
 #   rustfs-root-access rustfs-root-secret rustfs-writer-access rustfs-writer-secret
 #   rustfs-reader-access rustfs-reader-secret
-# Writes valkey.conf from the password, and a self-signed Valkey TLS certificate once (kept in
-# the valkey-tls Secret, which etcd replicates to every server). Used by the AWS deploy
+# Writes valkey.conf from the password, and Valkey TLS material once: a private CA (ca.crt) and a
+# server certificate it signs (tls.crt, tls.key), kept in the valkey-tls Secret, which etcd
+# replicates to every server. Clusters created before the CA existed keep their self-signed
+# certificate, trusted through ca.crt, until k8s/scripts/rotate-valkey-tls.sh runs. Used by the AWS deploy
 # (infra/assets/wpv-apply.sh, values from Secrets Manager) and the local lab.
 #   apply-secrets.sh DIR [NAMESPACE]
 set -euo pipefail
@@ -26,7 +28,7 @@ port 0
 tls-port 6379
 tls-cert-file /tls/tls.crt
 tls-key-file /tls/tls.key
-tls-ca-cert-file /tls/tls.crt
+tls-ca-cert-file /tls/ca.crt
 tls-auth-clients no
 tls-replication yes
 tls-cluster yes
@@ -37,6 +39,8 @@ cluster-config-file /data/nodes.conf
 cluster-node-timeout 5000
 cluster-require-full-coverage no
 cluster-replica-validity-factor 0
+# Announce hostnames, which the certificate covers, so verifying clients can follow redirects.
+cluster-preferred-endpoint-type hostname
 maxmemory 64mb
 maxmemory-policy allkeys-lru
 save ""
@@ -55,16 +59,23 @@ printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n' "$ns" | kubect
 apply mariadb-credentials username="$dir/db-username" password="$dir/db-password" root-password="$dir/db-root-password"
 apply wordpress-secrets salt-seed="$dir/salt-seed" valkey-password="$dir/valkey-password"
 apply wordpress-admin password="$dir/admin-password"
-apply valkey-config valkey.conf="$work/valkey.conf"
 apply rustfs-root access-key="$dir/rustfs-root-access" secret-key="$dir/rustfs-root-secret"
 apply rustfs-users \
   writer-access-key="$dir/rustfs-writer-access" writer-secret-key="$dir/rustfs-writer-secret" \
   reader-access-key="$dir/rustfs-reader-access" reader-secret-key="$dir/rustfs-reader-secret"
 
+# shellcheck source=valkey-tls-issue.sh
+. "$(dirname "$0")/valkey-tls-issue.sh"
 if ! kubectl -n "$ns" get secret valkey-tls >/dev/null 2>&1; then
-  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=valkey-nodes.$ns.svc" \
-    -addext "subjectAltName=DNS:*.valkey-nodes.$ns.svc.cluster.local,DNS:*.valkey-nodes.$ns.svc,DNS:*.valkey-nodes" \
-    -keyout "$work/tls.key" -out "$work/tls.crt" 2>/dev/null
-  secret_yaml valkey-tls kubernetes.io/tls tls.crt="$work/tls.crt" tls.key="$work/tls.key" | kubectl apply -f - >/dev/null
+  valkey_tls_issue "$work" "$ns"
+  secret_yaml valkey-tls kubernetes.io/tls tls.crt="$work/tls.crt" tls.key="$work/tls.key" ca.crt="$work/ca.crt" | kubectl apply -f - >/dev/null
+elif [ -z "$(kubectl -n "$ns" get secret valkey-tls -o jsonpath='{.data.ca\.crt}')" ]; then
+  # Created before the CA: valkey.conf now trusts /tls/ca.crt, so give it the existing certificate.
+  kubectl -n "$ns" get secret valkey-tls -o jsonpath='{.data.tls\.crt}' | base64 -d > "$work/ca.crt"
+  kubectl -n "$ns" patch secret valkey-tls --type merge \
+    -p "{\"data\":{\"ca.crt\":\"$(base64 < "$work/ca.crt" | tr -d '\n')\"}}" >/dev/null
+  echo "apply-secrets: valkey-tls has no CA yet; run k8s/scripts/rotate-valkey-tls.sh" >&2
 fi
+# After valkey-tls has ca.crt: a Valkey pod that restarts reads tls-ca-cert-file /tls/ca.crt.
+apply valkey-config valkey.conf="$work/valkey.conf"
 echo "apply-secrets: secrets updated in $ns"

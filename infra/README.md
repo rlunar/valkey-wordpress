@@ -43,6 +43,7 @@ cd infra
 ./deploy.sh kubectl -n wordpress get pods -o wide
 ./deploy.sh shell [a|b|c]            # Session Manager shell on a node
 ./deploy.sh headlamp [a|b|c] [--admin]  # Headlamp GUI over an SSM port-forward (1-hour token; read-only unless --admin)
+./deploy.sh valkey-admin [a|b|c]       # Valkey Admin GUI on 127.0.0.1:8081 (same Valkey password as WordPress)
 ./deploy.sh password                 # WordPress admin password (user "admin")
 ./deploy.sh check                    # http -> 403; https -> 200 from an allowed IP
 ```
@@ -60,7 +61,7 @@ The script prompts for account, region, AWS CLI profile, admin email and allowed
 | No public buckets | The RustFS bucket has no anonymous access (anonymous GET → 403); WordPress writes with a user scoped to `uploads/*` and `static/*`, OpenResty reads with a GET-only user. The S3 access-log bucket has all four Block Public Access settings |
 | Nodes | IMDSv2 only with **hop limit 1** (pods cannot reach instance credentials), no SSH or key pair, Session Manager only, pinned and SHA-256-verified k3s, install script and ECR credential provider |
 | Kubernetes | Secrets encrypted at rest; Pod Security `baseline` enforced, `restricted` warned; default-deny NetworkPolicy with explicit allows per datastore (only WordPress and each store's own peers and admin Jobs); no service account tokens mounted; `RuntimeDefault` seccomp |
-| In transit | WireGuard between nodes; TLS to MariaDB (required) and Valkey (client, replication and cluster bus); Galera state transfer over TLS. Certificates are self-signed and not verified by WordPress |
+| In transit | WireGuard between nodes; TLS to MariaDB (required) and Valkey (client, replication and cluster bus); Galera state transfer over TLS. Valkey uses a private CA (`valkey-tls` `ca.crt`); WordPress and Valkey Admin verify against it. MariaDB's certificates are not verified by WordPress |
 | Secrets | Generated in Secrets Manager; `wpv-apply` writes them to tmpfs and into Kubernetes Secrets |
 | Data safety | Every store keeps a copy in each zone. Daily AWS Backup of the three nodes (35 days). The data volume goes with its instance: a replaced node is rebuilt from its peers |
 
@@ -68,7 +69,7 @@ Trade-offs:
 
 - One NAT gateway (zone 1): image pulls and AWS API calls from zones 2 and 3 go through it, so losing zone 1 stops new image pulls until it is back. Running pods keep serving.
 - Two zones must be up for etcd, Galera and RustFS quorum. With one zone down everything keeps working; with two down the site stops.
-- Self-signed internal certificates, not verified by clients.
+- Internal certificates come from private CAs. Valkey clients verify theirs; MariaDB's are not verified by WordPress.
 
 ## Replacing a node
 

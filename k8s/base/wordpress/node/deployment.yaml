@@ -60,6 +60,8 @@ spec:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: valkey-ca, mountPath: /etc/wpv-valkey, readOnly: true }   # WP_VALKEY_TLS_CA_FILE
         - name: web
           image: wordpress-valkey/web
           ports: [{ name: http, containerPort: 8080 }]
@@ -80,6 +82,11 @@ spec:
           volumeMounts:
             - { name: s3, mountPath: /etc/wpv-s3, readOnly: true }
       volumes:
+        - name: valkey-ca   # only the CA certificate of the Valkey cluster, never tls.key
+          secret:
+            secretName: valkey-tls
+            defaultMode: 0444
+            items: [{ key: ca.crt, path: ca.crt }]
         - name: s3   # read-only bucket user and settings for wpv_s3.lua
           projected:
             defaultMode: 0440

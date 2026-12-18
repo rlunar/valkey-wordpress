@@ -1,0 +1,96 @@
+# Valkey Admin (web GUI: key browser, commands, cluster topology), Web mode, one replica.
+#
+# No network exposure: the server binds to the pod's loopback (SERVER_BIND_HOST=127.0.0.1),
+# there is no Service, and the default-deny NetworkPolicy admits nothing. The only way in is
+# `kubectl port-forward` (it enters the pod's network namespace), which `./deploy.sh valkey-admin`
+# runs on a node behind an SSM port-forward to the operator's 127.0.0.1. Valkey Admin has no
+# login of its own, so this is its access control: AWS IAM (SSM) plus Kubernetes RBAC.
+#
+# It connects as the same Valkey user and password as WordPress (wordpress-secrets/valkey-password),
+# over TLS with certificate verification: the CA is the cluster's own self-signed certificate,
+# and the seed is a pod hostname covered by its *.valkey-nodes.<ns>.svc.cluster.local SAN.
+# The NetworkPolicy "valkey" already admits app.kubernetes.io/component=valkey-admin on 6379.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey-admin
+  labels:
+    app.kubernetes.io/name: valkey-admin
+    app.kubernetes.io/component: valkey-admin
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: valkey-admin }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: valkey-admin
+        app.kubernetes.io/component: valkey-admin
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: valkey-admin
+          image: valkey/valkey-admin:1.4.0@sha256:44b6b7f69ec5586e7b19761b6844bced34cf46e2582f55fb3cc91dd1cd0e707e
+          env:
+            - name: DEPLOYMENT_MODE
+              value: Web
+            - name: SERVER_BIND_HOST
+              value: 127.0.0.1
+            # Per-owner metrics collector settings are written here (default: under the read-only /app).
+            - name: DATA_DIR
+              value: /data
+            - name: VALKEY_HOST
+              value: valkey-a-0.valkey-nodes.wordpress.svc.cluster.local
+            - name: VALKEY_PORT
+              value: "6379"
+            - name: VALKEY_USERNAME
+              value: default
+            - name: VALKEY_PASSWORD
+              valueFrom: { secretKeyRef: { name: wordpress-secrets, key: valkey-password } }
+            - name: VALKEY_TLS
+              value: "true"
+            - name: VALKEY_VERIFY_CERT
+              value: "true"
+            - name: VALKEY_CA_CERT_PATH
+              value: /tls/ca.crt
+          # Bound to loopback, so probes run inside the container.
+          readinessProbe:
+            exec:
+              command: [node, -e, "require('http').get('http://127.0.0.1:8080/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: [node, -e, "require('http').get('http://127.0.0.1:8080/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: data, mountPath: /data }
+            - { name: valkey-ca, mountPath: /tls, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: data
+          emptyDir: { sizeLimit: 64Mi }
+        # Only the CA certificate, never tls.key.
+        - name: valkey-ca
+          secret:
+            secretName: valkey-tls
+            defaultMode: 0444
+            items: [{ key: ca.crt, path: ca.crt }]

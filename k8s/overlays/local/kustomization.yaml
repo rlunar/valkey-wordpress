@@ -14,7 +14,7 @@ images:
   - { name: wordpress-valkey/php, newTag: m8 }
   - { name: wordpress-valkey/web, newTag: m8 }
 patches:
-  - target: { kind: Deployment }   # local images, never pulled
+  - target: { kind: Deployment, name: "wordpress-[abc]" }   # local images, never pulled (not valkey-admin)
     patch: |-
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy

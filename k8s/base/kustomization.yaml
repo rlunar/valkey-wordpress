@@ -20,6 +20,7 @@ resources:
   - network-policies.yaml
   - mariadb.yaml
   - valkey
+  - valkey-admin
   - rustfs
   - wordpress
   - install-job.yaml
@@ -32,9 +33,12 @@ configMapGenerator:
       - WP_ADMIN_EMAIL=admin@example.com
       - WP_TITLE=WordPress + Valkey
       - WP_VALKEY_MODE=cluster
-      - WP_VALKEY_SERVERS=valkey-a-0.valkey-nodes:6379,valkey-b-1.valkey-nodes:6379,valkey-c-2.valkey-nodes:6379
+      # Full names: the certificate's wildcard covers *.valkey-nodes.wordpress.svc.cluster.local, and
+      # rustls does not match a wildcard on a single-label base (*.valkey-nodes) to short names.
+      - WP_VALKEY_SERVERS=valkey-a-0.valkey-nodes.wordpress.svc.cluster.local:6379,valkey-b-1.valkey-nodes.wordpress.svc.cluster.local:6379,valkey-c-2.valkey-nodes.wordpress.svc.cluster.local:6379
       - WP_VALKEY_TLS=true
-      - WP_VALKEY_TLS_VERIFY=false
+      # Verify the servers against the cluster's own CA (valkey-tls ca.crt, mounted by the Deployment).
+      - WP_VALKEY_TLS_CA_FILE=/etc/wpv-valkey/ca.crt
       - WP_VALKEY_READ_FROM=az_affinity_replicas_and_primary
       - S3_UPLOADS_BUCKET=wordpress
       - S3_UPLOADS_ENDPOINT=http://rustfs:9000

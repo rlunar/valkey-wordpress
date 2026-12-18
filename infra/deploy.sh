@@ -12,6 +12,7 @@
 #   ./deploy.sh kubectl get pods -A   # run kubectl on node a (via SSM Run Command)
 #   ./deploy.sh shell [b|c]  # interactive shell on node a (or b, c); Session Manager plugin required
 #   ./deploy.sh headlamp [b|c] [--admin]  # Headlamp over an SSM port-forward, 1-hour token (read-only unless --admin)
+#   ./deploy.sh valkey-admin [b|c]  # Valkey Admin GUI on 127.0.0.1:8081 (kubectl + SSM port-forward, 1 hour)
 #   ./deploy.sh replace c  # replace one node with a new instance, then rebuild its share from the peers
 #
 # Settings are read from infra/.env (see .env.example) and prompted for when missing.
@@ -21,7 +22,7 @@ cd "$(dirname "$0")"
 APP_STACK=WordPressValkey
 EDGE_STACK=WordPressValkeyEdge
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 # -y / --yes may come before or after the command. Arguments after "kubectl" pass through untouched.
 YES=false
@@ -42,7 +43,7 @@ if [ "$CMD" != kubectl ]; then
     case $a in
       -y|--yes) YES=true ;;
       -h|--help) usage ;;
-      a|b|c) [[ $CMD == shell || $CMD == replace || $CMD == headlamp ]] && rest+=("$a") || { echo "unexpected argument for $CMD: $a" >&2; usage 1; } ;;
+      a|b|c) [[ $CMD == shell || $CMD == replace || $CMD == headlamp || $CMD == valkey-admin ]] && rest+=("$a") || { echo "unexpected argument for $CMD: $a" >&2; usage 1; } ;;
       --admin) [[ $CMD == headlamp ]] && HEADLAMP_ADMIN=true || { echo "--admin only applies to headlamp" >&2; usage 1; } ;;
       *) echo "unexpected argument for $CMD: $a" >&2; usage 1 ;;
     esac
@@ -59,8 +60,8 @@ confirm() { # confirm "question": yes without asking when -y / --yes was given
 
 command -v gum >/dev/null || { echo "gum is required: brew install gum" >&2; exit 1; }
 for bin in aws docker curl; do command -v "$bin" >/dev/null || die "$bin is not on PATH"; done
-# headlamp runs where the GUI runs (usually a laptop): no Docker or Node needed there.
-if [ "$CMD" != headlamp ]; then
+# headlamp and valkey-admin run where the browser runs (usually a laptop): no Docker or Node needed there.
+if [ "$CMD" != headlamp ] && [ "$CMD" != valkey-admin ]; then
 docker info >/dev/null 2>&1 || die "Docker is not running (images are built locally during deploy)"
 
 # Node 20+ for the CDK CLI (mise.toml pins node 24 in this folder).
@@ -310,6 +311,38 @@ KUBECONFIG
     info "Ctrl-C closes the tunnel and deletes the kubeconfig."
     wait "$pf_pid" || true
     ;;
+  valkey-admin)
+    # Browser -> 127.0.0.1:$VALKEY_ADMIN_PORT -> SSM port-forward -> node 127.0.0.1:18081
+    #   -> kubectl port-forward (a 1-hour systemd unit on the node) -> pod loopback :8080.
+    # The pod has no Service or listener on its network; Valkey Admin has no login of its own.
+    command -v session-manager-plugin >/dev/null || die "install the AWS Session Manager plugin first"
+    node=$(printf '%s' "${1:-a}" | tr '[:lower:]' '[:upper:]')
+    [[ $node =~ ^[ABC]$ ]] || die "valkey-admin takes a, b or c"
+    port=${VALKEY_ADMIN_PORT:-8081}
+    run_on_host "set -e
+/usr/local/bin/k3s kubectl -n wordpress rollout status deploy/valkey-admin --timeout=180s
+systemctl stop wpv-valkey-admin-pf 2>/dev/null || true
+systemd-run --quiet --unit=wpv-valkey-admin-pf --collect -p RuntimeMaxSec=3600 \
+  /usr/local/bin/k3s kubectl -n wordpress port-forward --address 127.0.0.1 deploy/valkey-admin 18081:8080
+for i in \$(seq 30); do curl -s -o /dev/null http://127.0.0.1:18081/ && exit 0; sleep 1; done
+journalctl -u wpv-valkey-admin-pf --no-pager | tail -n 20; exit 1" "Node${node}Id" >/dev/null
+    pf_pid=""
+    cleanup() {
+      [ -n "$pf_pid" ] && kill "$pf_pid" 2>/dev/null
+      run_on_host "systemctl stop wpv-valkey-admin-pf 2>/dev/null || true" "Node${node}Id" >/dev/null 2>&1 || true
+    }
+    trap cleanup EXIT INT TERM
+    aws ssm start-session --region "$AWS_REGION" --target "$(output "Node${node}Id")" \
+      --document-name AWS-StartPortForwardingSession \
+      --parameters "{\"portNumber\":[\"18081\"],\"localPortNumber\":[\"$port\"]}" >/dev/null &
+    pf_pid=$!
+    gum spin --title "Opening the SSM port-forward to node $node on 127.0.0.1:$port" -- \
+      bash -c 'for i in $(seq 30); do curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" && exit 0; sleep 1; done; exit 1' _ "$port" \
+      || die "port-forward did not come up"
+    ok "Valkey Admin: http://127.0.0.1:$port (pre-connected with WordPress's Valkey credentials; closes after 1 hour)"
+    info "Ctrl-C closes the tunnel and stops the port-forward on the node."
+    wait "$pf_pid" || true
+    ;;
   check)
     host=$(output SiteUrl); host=${host#https://}
     http=$(curl -s -o /dev/null -w '%{http_code}' "http://$host/")
@@ -343,6 +376,6 @@ KUBECONFIG
       "Pods: ./deploy.sh kubectl -n wordpress get pods"
     ;;
   *)
-    die "unknown command: $CMD ([-y] deploy | diff | apply | replace a|b|c | az-bench | kubectl | shell | headlamp | outputs | password | check)"
+    die "unknown command: $CMD ([-y] deploy | diff | apply | replace a|b|c | az-bench | kubectl | shell | headlamp | valkey-admin | outputs | password | check)"
     ;;
 esac
