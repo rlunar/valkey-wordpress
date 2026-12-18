@@ -11,6 +11,7 @@
 #   ./deploy.sh az-bench   # GET latency from zone slot b: shard primaries vs same-zone Valkey nodes
 #   ./deploy.sh kubectl get pods -A   # run kubectl on node a (via SSM Run Command)
 #   ./deploy.sh shell [b|c]  # interactive shell on node a (or b, c); Session Manager plugin required
+#   ./deploy.sh headlamp [b|c] [--admin]  # Headlamp over an SSM port-forward, 1-hour token (read-only unless --admin)
 #   ./deploy.sh replace c  # replace one node with a new instance, then rebuild its share from the peers
 #
 # Settings are read from infra/.env (see .env.example) and prompted for when missing.
@@ -20,10 +21,11 @@ cd "$(dirname "$0")"
 APP_STACK=WordPressValkey
 EDGE_STACK=WordPressValkeyEdge
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 # -y / --yes may come before or after the command. Arguments after "kubectl" pass through untouched.
 YES=false
+HEADLAMP_ADMIN=false
 while [ $# -gt 0 ]; do
   case $1 in
     -y|--yes) YES=true; shift ;;
@@ -40,7 +42,8 @@ if [ "$CMD" != kubectl ]; then
     case $a in
       -y|--yes) YES=true ;;
       -h|--help) usage ;;
-      a|b|c) [[ $CMD == shell || $CMD == replace ]] && rest+=("$a") || { echo "unexpected argument for $CMD: $a" >&2; usage 1; } ;;
+      a|b|c) [[ $CMD == shell || $CMD == replace || $CMD == headlamp ]] && rest+=("$a") || { echo "unexpected argument for $CMD: $a" >&2; usage 1; } ;;
+      --admin) [[ $CMD == headlamp ]] && HEADLAMP_ADMIN=true || { echo "--admin only applies to headlamp" >&2; usage 1; } ;;
       *) echo "unexpected argument for $CMD: $a" >&2; usage 1 ;;
     esac
   done
@@ -56,12 +59,15 @@ confirm() { # confirm "question": yes without asking when -y / --yes was given
 
 command -v gum >/dev/null || { echo "gum is required: brew install gum" >&2; exit 1; }
 for bin in aws docker curl; do command -v "$bin" >/dev/null || die "$bin is not on PATH"; done
+# headlamp runs where the GUI runs (usually a laptop): no Docker or Node needed there.
+if [ "$CMD" != headlamp ]; then
 docker info >/dev/null 2>&1 || die "Docker is not running (images are built locally during deploy)"
 
 # Node 20+ for the CDK CLI (mise.toml pins node 24 in this folder).
 if command -v mise >/dev/null; then eval "$(mise env -s bash)"; fi
 node_major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 [ "$node_major" -ge 20 ] || die "Node 20+ required (found $(node -v 2>/dev/null || echo none)); run: mise install"
+fi
 
 # ---------- settings ----------
 [ -f .env ] && { set -a; . ./.env; set +a; }
@@ -221,6 +227,75 @@ case "$CMD" in
     [[ $node =~ ^[ABC]$ ]] || die "shell takes a, b or c"
     aws ssm start-session --region "$AWS_REGION" --target "$(output "Node${node}Id")"
     ;;
+  headlamp)
+    # Headlamp on this machine -> 127.0.0.1:$HEADLAMP_PORT -> SSM port-forward -> node's API server (6443).
+    # Credential: a 1-hour ServiceAccount token (read-only "view" unless --admin), never the node's admin cert.
+    # The token passes through SSM Run Command output, which the account keeps; it expires after an hour.
+    command -v session-manager-plugin >/dev/null || die "install the AWS Session Manager plugin first"
+    node=$(printf '%s' "${1:-a}" | tr '[:lower:]' '[:upper:]')
+    [[ $node =~ ^[ABC]$ ]] || die "headlamp takes a, b or c"
+    role="view"; $HEADLAMP_ADMIN && role="admin"
+    port=${HEADLAMP_PORT:-16443}
+    if $HEADLAMP_ADMIN; then confirm "Open a cluster-admin Headlamp session (full control for 1 hour)?" || die "cancelled"; fi
+    rbac=$(cat ../k8s/platform/headlamp-rbac.yaml)
+    creds=$(run_on_host "set -e
+/usr/local/bin/k3s kubectl apply -f - >/dev/null <<'RBAC'
+$rbac
+RBAC
+echo \"WPV_CA=\$(base64 -w0 /var/lib/rancher/k3s/server/tls/server-ca.crt)\"
+echo \"WPV_TOKEN=\$(/usr/local/bin/k3s kubectl -n kube-system create token headlamp-$role --duration=1h)\"" "Node${node}Id")
+    ca=$(sed -n 's/^WPV_CA=//p' <<<"$creds" | tr -d '[:space:]')
+    token=$(sed -n 's/^WPV_TOKEN=//p' <<<"$creds" | tr -d '[:space:]')
+    unset creds
+    [ -n "$ca" ] && [ -n "$token" ] || die "could not get a token from node $node"
+
+    kubeconfig=$(umask 077; mktemp "${TMPDIR:-/tmp}/wpv-headlamp.XXXXXX")
+    pf_pid=""
+    cleanup() { [ -n "$pf_pid" ] && kill "$pf_pid" 2>/dev/null; rm -f "$kubeconfig"; }
+    trap cleanup EXIT INT TERM
+    cat > "$kubeconfig" <<KUBECONFIG
+apiVersion: v1
+kind: Config
+clusters:
+  - name: wpv
+    cluster:
+      server: https://127.0.0.1:$port
+      certificate-authority-data: $ca
+users:
+  - name: headlamp-$role
+    user:
+      token: $token
+contexts:
+  - name: wpv-$role
+    context: {cluster: wpv, user: headlamp-$role}
+current-context: wpv-$role
+KUBECONFIG
+    unset token
+
+    aws ssm start-session --region "$AWS_REGION" --target "$(output "Node${node}Id")" \
+      --document-name AWS-StartPortForwardingSession \
+      --parameters "{\"portNumber\":[\"6443\"],\"localPortNumber\":[\"$port\"]}" >/dev/null &
+    pf_pid=$!
+    cafile=$(umask 077; mktemp "${TMPDIR:-/tmp}/wpv-ca.XXXXXX"); base64 -d <<<"$ca" > "$cafile"
+    gum spin --title "Opening the SSM port-forward to node $node on 127.0.0.1:$port" -- \
+      bash -c 'for i in $(seq 30); do curl -s -o /dev/null --max-time 2 --cacert "$1" "https://127.0.0.1:$2/livez" && exit 0; sleep 1; done; exit 1' _ "$cafile" "$port" \
+      || { rm -f "$cafile"; die "port-forward did not come up"; }
+    rm -f "$cafile"
+    ok "API server reachable on 127.0.0.1:$port ($role token, valid 1 hour)"
+
+    app=""
+    for c in headlamp /Applications/Headlamp.app/Contents/MacOS/Headlamp "$HOME/Applications/Headlamp.app/Contents/MacOS/Headlamp"; do
+      if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then app=$c; break; fi
+    done
+    if [ -n "$app" ]; then
+      KUBECONFIG=$kubeconfig "$app" >/dev/null 2>&1 &
+      info "Started Headlamp with context wpv-$role."
+    else
+      info "Headlamp not found (https://headlamp.dev). Start it with KUBECONFIG=$kubeconfig, or load that file in Headlamp."
+    fi
+    info "Ctrl-C closes the tunnel and deletes the kubeconfig."
+    wait "$pf_pid" || true
+    ;;
   check)
     host=$(output SiteUrl); host=${host#https://}
     http=$(curl -s -o /dev/null -w '%{http_code}' "http://$host/")
@@ -254,6 +329,6 @@ case "$CMD" in
       "Pods: ./deploy.sh kubectl -n wordpress get pods"
     ;;
   *)
-    die "unknown command: $CMD ([-y] deploy | diff | apply | replace a|b|c | az-bench | kubectl | shell | outputs | password | check)"
+    die "unknown command: $CMD ([-y] deploy | diff | apply | replace a|b|c | az-bench | kubectl | shell | headlamp | outputs | password | check)"
     ;;
 esac

@@ -42,6 +42,7 @@ cd infra
 ./deploy.sh az-bench                 # GET latency from zone slot b: shard primaries vs same-zone nodes
 ./deploy.sh kubectl -n wordpress get pods -o wide
 ./deploy.sh shell [a|b|c]            # Session Manager shell on a node
+./deploy.sh headlamp [a|b|c] [--admin]  # Headlamp GUI over an SSM port-forward (1-hour token; read-only unless --admin)
 ./deploy.sh password                 # WordPress admin password (user "admin")
 ./deploy.sh check                    # http -> 403; https -> 200 from an allowed IP
 ```
