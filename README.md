@@ -41,7 +41,14 @@ ssh -N -L 8080:127.0.0.1:8080 you@your-dev-host
 
 AWS deployment: see [infra/README.md](infra/README.md).
 
-Inspect the cache:
+Inspect the cache in a browser with [Valkey Admin](https://github.com/valkey-io/valkey-admin) (opt-in, loopback only, no login of its own):
+
+```bash
+docker compose --profile admin up -d valkey-admin   # http://127.0.0.1:8081 (VALKEY_ADMIN_PORT)
+ssh -N -L 8081:127.0.0.1:8081 you@your-dev-host     # from your laptop
+```
+
+Or from the command line:
 
 ```bash
 docker compose exec -e REDISCLI_AUTH="$VALKEY_PASSWORD" valkey valkey-cli --scan --pattern 'wp:*' | head

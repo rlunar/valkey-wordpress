@@ -22,10 +22,11 @@ Both repos are public: keep internal hostnames, AWS account IDs, and employer-in
 cp .env.example .env                       # UID/GID = $(id -u)/$(id -g)
 docker compose up -d --build
 docker compose exec -u www-data php wp …   # WP-CLI
+docker compose --profile admin up -d valkey-admin   # Valkey Admin GUI on 127.0.0.1:8081 (browse wp keys)
 # Extra Valkey topologies (replicas or a 3x3 cluster with simulated zones az-a/b/c):
 docker compose -f compose.yaml -f compose.valkey.yaml --profile cluster up -d
 ```
-Only OpenResty publishes a port, on `127.0.0.1:${HTTP_PORT:-8080}`; everything else is compose-network only. The plugin is bind-mounted read-only into `wp-content/plugins/valkey-object-cache`.
+Only OpenResty (`127.0.0.1:${HTTP_PORT:-8080}`) and the opt-in valkey-admin (`127.0.0.1:${VALKEY_ADMIN_PORT:-8081}`) publish ports, both on loopback; keep it that way (valkey-admin has no login). Everything else is compose-network only. The plugin is bind-mounted read-only into `wp-content/plugins/valkey-object-cache`.
 
 ### Plugin (`cd plugin/valkey-object-cache`)
 There is no PHP or Composer on the host; run the tooling in the compose-built PHP image:

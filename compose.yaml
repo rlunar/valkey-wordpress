@@ -74,5 +74,30 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Web GUI to browse the keys WordPress writes (key browser, commands, metrics).
+  # Opt-in: docker compose --profile admin up -d valkey-admin, then http://127.0.0.1:8081
+  # It has no login of its own and holds the Valkey password, so it is published on loopback
+  # only; from another machine use an SSH tunnel (ssh -L 8081:127.0.0.1:8081 <host>).
+  # Pre-connected to the standalone `valkey` service; add vk-* nodes from compose.valkey.yaml
+  # in the UI (Add Connection) when those profiles run.
+  valkey-admin:
+    image: valkey/valkey-admin:1.4.0@sha256:44b6b7f69ec5586e7b19761b6844bced34cf46e2582f55fb3cc91dd1cd0e707e
+    profiles: [admin]
+    depends_on:
+      valkey:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${VALKEY_ADMIN_PORT:-8081}:8080"
+    environment:
+      VALKEY_HOST: valkey
+      VALKEY_PORT: "6379"
+      VALKEY_USERNAME: default
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set in .env}
+      VALKEY_TLS: "false"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped
+
 volumes:
   mariadb-data:
