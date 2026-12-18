@@ -37,6 +37,8 @@ new WordPressStack(app, 'WordPressValkey', {
   webAclArn: edge.webAclArn,
   adminEmail: ctx('adminEmail') ?? 'admin@example.com',
   hostInstanceType: ctx('hostInstanceType') ?? 'c8g.large',
+  // -c hostAmi=ami-... (deploy.sh pins the AMI node a runs, or HOST_AMI from infra/.env)
+  hostAmi: ctx('hostAmi'),
   // -c nodeGenerations=c:1,a:2 (set by `deploy.sh replace <slot>`)
   nodeGenerations: Object.fromEntries((ctx('nodeGenerations') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
     .map((kv) => { const [k, v] = kv.split(':'); return [k, Number(v)]; })

@@ -22,6 +22,11 @@ export interface WordPressStackProps extends StackProps {
   readonly webAclArn: string;
   readonly adminEmail: string;
   readonly hostInstanceType: string;
+  /**
+   * AMI for the nodes. Pinned so a new Amazon Linux release never replaces all three nodes on a
+   * routine deploy (the fixed private IPs make a simultaneous replacement fail). Unset: latest AL2023.
+   */
+  readonly hostAmi?: string;
   /** Replacement count per zone slot, e.g. { c: 1 }. Bumping one replaces that node only. */
   readonly nodeGenerations?: Partial<Record<'a' | 'b' | 'c', number>>;
 }
@@ -235,7 +240,9 @@ export class WordPressStack extends Stack {
         vpcSubnets: { subnets: [nodeSubnets[i]] },
         privateIpAddress: nodeIps[i],
         instanceType: new ec2.InstanceType(props.hostInstanceType),
-        machineImage: ec2.MachineImage.latestAmazonLinux2023({ cpuType: ec2.AmazonLinuxCpuType.ARM_64 }),
+        machineImage: props.hostAmi
+          ? ec2.MachineImage.genericLinux({ [this.region]: props.hostAmi })
+          : ec2.MachineImage.latestAmazonLinux2023({ cpuType: ec2.AmazonLinuxCpuType.ARM_64 }),
         securityGroup: hostSg,
         role: nodeRole,
         // GEN only appears from the first replacement on, so generation 0 keeps the original user data.

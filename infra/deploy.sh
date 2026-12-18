@@ -159,6 +159,20 @@ CTX=(-c "account=$AWS_ACCOUNT_ID" -c "region=$AWS_REGION" -c "allowedCidrs=$ALLO
 cdk() { npx --no-install cdk "$@"; }
 output() { aws cloudformation describe-stacks --region "$AWS_REGION" --stack-name "$APP_STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 
+# Pin the node AMI so a new Amazon Linux release never replaces all three nodes on a routine deploy
+# (they keep fixed private IPs, so a simultaneous replacement fails and rolls back).
+# HOST_AMI in infra/.env wins; otherwise keep the AMI node a runs now; first deploy: latest AL2023.
+if [[ $CMD == deploy || $CMD == diff ]]; then
+  if [ -z "${HOST_AMI:-}" ]; then
+    node_a=$(output NodeAId 2>/dev/null || true)
+    if [ -n "$node_a" ] && [ "$node_a" != None ]; then
+      HOST_AMI=$(aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$node_a" \
+        --query 'Reservations[0].Instances[0].ImageId' --output text) || die "could not read the AMI of node a ($node_a)"
+    fi
+  fi
+  if [ -n "${HOST_AMI:-}" ]; then CTX+=(-c "hostAmi=$HOST_AMI"); info "Node AMI pinned: $HOST_AMI"; fi
+fi
+
 # Run a shell command on a k3s node with SSM Run Command and print its output.
 #   run_on_host "cmd" [NodeAId|NodeBId|NodeCId]   (default: node a)
 run_on_host() {
